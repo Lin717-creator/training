@@ -1,0 +1,10 @@
+// Cloudflare：休息結束的通知伺服器。名稱要和 Cloudflare 上的一樣；workers_dev 要開，否則每次部署會關掉網址
+{
+  "name": "training",
+  "main": "push/src/index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "durable_objects": {"bindings": [{"name": "TIMER", "class_name": "Timer"}]},
+  "migrations": [{"tag": "v1", "new_sqlite_classes": ["Timer"]}]
+}
