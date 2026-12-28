@@ -33,9 +33,9 @@ button:disabled{opacity:.5}[hidden]{display:none!important}
   <div class="row" id="go" hidden><button data-s="30">30 秒</button><button data-s="90">1:30</button><button data-s="180">3:00</button></div>
   <button id="stop" hidden>取消</button>
 </main>
-<script src="config.js"></script>
 <script>
-const $ = id => document.getElementById(id), S = window.SERVER;
+const $ = id => document.getElementById(id);
+let S = ''; // 伺服器網址只放在開啟的連結裡（# 後面），不寫進公開的檔案
 const say = (t, d = '') => { $('msg').textContent = t; $('detail').textContent = d; };
 const un = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 const post = async (p, b) => { const r = await fetch(S + p, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(b)}), j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j; };
@@ -73,7 +73,9 @@ setInterval(async () => {
   if (Date.now() - end > 20000) { end = 0; ready(); say('通知還沒收到'); try { const {last} = await post('/last', {sub:sub.toJSON()}); $('detail').textContent = last ? `伺服器回應 ${last.status} ${last.note}` : '伺服器還沒發出'; } catch(e) {} }
 }, 500);
 (async () => {
-  if (!S) return say('還沒接上伺服器');
+  const box = await caches.open('push-test'), h = decodeURIComponent(location.hash.slice(1)), old = await box.match('server');
+  if (/^[a-z0-9.-]+\.workers\.dev$/.test(h)) { S = 'https://' + h; await box.put('server', new Response(S)); } else if (old) S = await old.text();
+  if (!S) return say('連結不完整', '請用完整的連結重新打開');
   if (!home) return say('先加到主畫面', '分享 → 加入主畫面，再從圖示打開');
   if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) return say('這樣打開不支援通知', navigator.userAgent);
   reg = await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready;
