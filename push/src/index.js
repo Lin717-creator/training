@@ -77,7 +77,7 @@ export default {
     const t = obj('sub:' + b64u(await crypto.subtle.digest('SHA-256', enc.encode(b.sub.endpoint))));
     const n = b.n === undefined ? 1 : b.n, skew = b.skew === undefined ? 0 : b.skew;
     if (![n, skew].every(Number.isFinite) || n < 1 || n > 5) return out({error:'bad'}, 400);
-    if (path === '/start') return Number.isFinite(b.sec) && b.sec >= 5 && b.sec <= 1800 ? out({at:await t.start({endpoint:b.sub.endpoint, keys:{p256dh:b.sub.keys.p256dh, auth:b.sub.keys.auth}}, b.sec, Math.floor(n), skew), now:Date.now()}) : out({error:'sec'}, 400);
+    if (path === '/start') return Number.isFinite(b.sec) && b.sec >= 1 && b.sec <= 1800 ? out({at:await t.start({endpoint:b.sub.endpoint, keys:{p256dh:b.sub.keys.p256dh, auth:b.sub.keys.auth}}, b.sec, Math.floor(n), skew), now:Date.now()}) : out({error:'sec'}, 400);
     if (path === '/time') return out({now:Date.now()});
     if (path === '/stop') { await t.stop(); return out({ok:true}); }
     if (path === '/last') return out({last:await t.last()});

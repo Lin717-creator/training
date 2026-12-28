@@ -28,3 +28,6 @@ self.addEventListener('fetch', e => {
     e.waitUntil(p.catch(() => {}));
   }
 });
+// 休息結束的鎖屏通知。文字固定：真機上通知程式讀不到頁面存的東西，下一組的名稱也不該傳給伺服器
+self.addEventListener('push', e => e.waitUntil(self.registration.showNotification('休息結束', {body:'開始下一組', tag:'rest', icon:'icon.png'})));
+self.addEventListener('notificationclick', e => { e.notification.close(); e.waitUntil(self.clients.matchAll({type:'window', includeUncontrolled:true}).then(l => { const c = l.find(c => c.url.split(/[?#]/)[0] === PAGE); return c ? c.focus() : self.clients.openWindow(PAGE); })); });
