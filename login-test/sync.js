@@ -1,10 +1,10 @@
 // 自動備份：Google 登入＋Firestore（只用 fetch，不用套件）。測試頁和正式 app 共用這一份。
 // 雲端 users/{uid}/{box}/：每筆紀錄一份 s-{id}，其他（菜單、課表、個人資料…）合成一份 main；{j:內容, t:伺服器時間, del:已刪除}
 // 手機另外存 key＝{uid,email,rt,base,cur,at}：base 是上次同步時每一份的指紋，拿來分辨哪一邊改過。
-function Sync({cfg, box, key, get, put, ask, busy, show, hosts = {}}){
+function Sync({cfg, box, key, get, put, ask, own = d => d.sessions.length, busy, show, hosts = {}}){
   const H = {id:'https://identitytoolkit.googleapis.com', tok:'https://securetoken.googleapis.com', fs:'https://firestore.googleapis.com', ...hosts};
   const LOCAL = ['sessions','active','run','push']; // 不放進 main：紀錄另外存，進行中的和這支手機的設定不傳
-  const root = `projects/${cfg.projectId}/databases/(default)/documents`, HERE = location.origin + location.pathname, FLOW = key + '-login';
+  const root = `projects/${cfg.projectId}/databases/(default)/documents`, HERE = location.origin + location.pathname.replace(/index\.html$/, ''), FLOW = key + '-login';
   let st = {}, token = '', till = 0, job = null, again = false, timer = 0, state = '';
   try { st = JSON.parse(localStorage[key] || '{}') || {}; } catch(e) {}
   const keep = () => { localStorage[key] = JSON.stringify(st); };
@@ -15,7 +15,7 @@ function Sync({cfg, box, key, get, put, ask, busy, show, hosts = {}}){
   const parts = d => { const m = new Map(d.sessions.map(s => ['s-' + s.id, JSON.stringify(s)])); m.set('main', JSON.stringify(mainOf(d))); return m; };
   async function call(url, body, auth, form){
     let r, x;
-    try { r = await fetch(url, {method:'POST', headers:{'Content-Type':form ? 'application/x-www-form-urlencoded' : 'application/json', ...(auth && {Authorization:'Bearer ' + auth})}, body:form ? new URLSearchParams(body) : JSON.stringify(body), signal:AbortSignal.timeout(20000)}); x = await r.json(); }
+    try { r = await fetch(url, {method:'POST', headers:{'Content-Type':form ? 'application/x-www-form-urlencoded' : 'application/json', ...(auth && {Authorization:'Bearer ' + auth})}, body:form ? new URLSearchParams(body) : body = JSON.stringify(body), keepalive:document.hidden && body.length < 60000, signal:AbortSignal.timeout(20000)}); x = await r.json(); }
     catch(e) { throw err('offline'); }
     if (r.ok) return x;
     const e = (Array.isArray(x) ? x[0] : x).error || {}, m = String(e.message || r.status);
@@ -37,6 +37,8 @@ function Sync({cfg, box, key, get, put, ask, busy, show, hosts = {}}){
     const [s, nonce] = (localStorage[FLOW] || '').split('.'); localStorage.removeItem(FLOW);
     if (!s || h.get('state') !== s) throw err('login', 'state');
     if (h.has('error')) throw err('cancel', h.get('error'));
+    let c = {}; try { c = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(h.get('id_token').split('.')[1].replace(/-/g, '+').replace(/_/g, '/')), x => x.charCodeAt(0)))); } catch(e) {}
+    if (c.nonce !== nonce || c.aud !== cfg.clientId) throw err('login', 'nonce'); // 不是這次登入要來的，不收
     const x = await call(`${H.id}/v1/accounts:signInWithIdp?key=${cfg.apiKey}`, {postBody:new URLSearchParams({id_token:h.get('id_token'), providerId:'google.com', nonce}).toString(), requestUri:HERE, returnSecureToken:true});
     if (st.uid !== x.localId) st = {uid:x.localId}; // 換帳號就重新比對，不沿用上一個人的指紋
     st.email = x.email; st.rt = x.refreshToken; token = x.idToken; till = Date.now() + (x.expiresIn - 120) * 1000; keep(); return true;
@@ -60,10 +62,10 @@ function Sync({cfg, box, key, get, put, ask, busy, show, hosts = {}}){
   async function run(){
     const uid = st.uid, same = () => { if (st.uid !== uid) throw err('stop'); };
     const far = await pull(); same();
-    const first = !st.base, base = st.base || {}, d = get(), here = parts(d);
+    const first = !st.base, base = {...st.base}, d = get(), here = parts(d);
     let next = null, use = '';
     const fm = far.find(x => x.id === 'main');
-    if (first && fm && fm.j !== here.get('main') && d.sessions.length) { use = await ask(); same(); if (!use) throw err('stop'); if (busy && busy()) throw err('later'); } // 兩邊都有資料：菜單和課表用哪一份，問一次
+    if (first && fm && fm.j !== here.get('main') && own(d)) { if (busy && busy()) throw err('later'); use = await ask(); same(); if (!use) throw err('stop'); if (busy && busy()) throw err('later'); } // 兩邊都有資料：菜單和課表用哪一份，問一次
     const now = get(), cur = first && fm ? parts(now) : here, S = new Map(now.sessions.map(s => ['s-' + s.id, s]));
     const lost = !now.sessions.length && Object.keys(base).filter(k => k !== 'main').length > 1; // 紀錄一次全不見，當成手機資料壞了，拿回來而不是跟著刪
     if (lost) for (const x of await all()) {
@@ -83,6 +85,7 @@ function Sync({cfg, box, key, get, put, ask, busy, show, hosts = {}}){
       if (!touched || mine === undefined && !(x.id in base)) { S.set(x.id, JSON.parse(x.j)); base[x.id] = p; next = next || {}; }
     }
     if (next) {
+      if (busy && busy()) throw err('later'); // 正在填東西，等一下再換
       const mine = Object.fromEntries(Object.entries(now).filter(([k]) => LOCAL.includes(k)));
       put({...(next.main ? {...next.main, ...mine} : now), sessions:[...S.values()].sort((a,b) => a.at - b.at)});
     }
@@ -97,11 +100,10 @@ function Sync({cfg, box, key, get, put, ask, busy, show, hosts = {}}){
     clearTimeout(timer); timer = 0;
     if (!st.rt) return Promise.resolve();
     if (job) { again = true; return job; }
-    if (busy && busy()) return Promise.resolve();
     set('busy');
-    return job = run().then(() => set('ok'), e => { if (e.code === 'login') { delete st.rt; keep(); } set(e.code === 'later' || e.code === 'stop' ? '' : e.code || 'error'); if (!e.code) console.error(e); })
+    return job = run().then(() => set('ok'), e => { if (e.code === 'login') { delete st.rt; keep(); } if (e.code === 'later') timer = setTimeout(sync, 30000); set(e.code === 'later' || e.code === 'stop' ? '' : e.code || 'error'); if (!e.code) console.error(e); })
       .finally(() => { job = null; if (again) { again = false; return sync(); } });
   }
-  function changed(ms = 30000){ if (!st.uid) return; if (!st.wait) { st.wait = true; keep(); } clearTimeout(timer); timer = setTimeout(sync, ms); show && show(); }
+  function changed(ms = 30000){ if (!st.uid) return; if (!st.wait) { st.wait = true; keep(); show && show(); } clearTimeout(timer); timer = ms ? setTimeout(sync, ms) : 0; } // ms 是 0：先記著，不排時間
   return {login, back, logout, sync, changed, flush:() => { if (st.wait) return sync(); }, info:() => ({on:!!st.rt, was:!!st.uid, email:st.email || '', at:st.at || 0, wait:!!st.wait, state})};
 }
