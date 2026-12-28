@@ -43,20 +43,22 @@ export class Timer extends DurableObject {
     const s = await crypto.subtle.sign({name:'ECDSA', hash:'SHA-256'}, await crypto.subtle.importKey('jwk', k.jwk, EC, false, ['sign']), enc.encode(t));
     return `vapid t=${t}.${b64u(s)}, k=${k.pub}`;
   }
-  async start(sub, sec){ const at = Date.now() + sec * 1000; await this.ctx.storage.put('job', {sub, at}); await this.ctx.storage.setAlarm(at); return at; }
+  async start(sub, sec, n, skew){ const at = Date.now() + sec * 1000; await this.ctx.storage.delete('last'); await this.ctx.storage.put('job', {sub, at, sec, n, i:1, skew}); await this.ctx.storage.setAlarm(at); return at; }
   async stop(){ await this.ctx.storage.deleteAlarm(); await this.ctx.storage.delete('job'); }
-  async last(){ return (await this.ctx.storage.get('last')) || null; }
+  async last(){ const l = await this.ctx.storage.get('last'); return Array.isArray(l) ? l : []; }
   async alarm(){
     const job = await this.ctx.storage.get('job');
     if (!job) return;
     if (Date.now() - job.at > 60000) return this.ctx.storage.delete('job'); // 太晚就不發了
     const sent = Date.now(), key = this.env.TIMER.get(this.env.TIMER.idFromName('key'));
-    const r = await fetch(job.sub.endpoint, {method:'POST', headers:{Authorization:await key.pass(new URL(job.sub.endpoint).origin), 'Content-Encoding':'aes128gcm', 'Content-Type':'application/octet-stream', TTL:'60', Urgency:'high'}, body:await seal(job.sub, JSON.stringify({at:job.at, sent}))});
+    const r = await fetch(job.sub.endpoint, {method:'POST', headers:{Authorization:await key.pass(new URL(job.sub.endpoint).origin), 'Content-Encoding':'aes128gcm', 'Content-Type':'application/octet-stream', TTL:'60', Urgency:'high'}, body:await seal(job.sub, JSON.stringify({at:job.at, sent, i:job.i, n:job.n, skew:job.skew}))});
     const note = r.ok ? '' : (await r.text()).slice(0, 200);
     if (r.status >= 500 || r.status === 429) throw new Error('push ' + r.status); // 會自動重試
-    const now = await this.ctx.storage.get('job');
-    if (now && now.at === job.at) await this.ctx.storage.delete('job'); // 發送途中又按了新的倒數就留著
-    await this.ctx.storage.put('last', {at:job.at, sent, status:r.status, note});
+    const now = await this.ctx.storage.get('job'), more = r.ok && job.i < job.n;
+    if (!now || now.at !== job.at) return; // 發送途中取消，或又按了新的倒數
+    if (more) { const at = job.at + job.sec * 1000; await this.ctx.storage.put('job', {...job, at, i:job.i + 1}); await this.ctx.storage.setAlarm(at); } // 連測用
+    else await this.ctx.storage.delete('job');
+    await this.ctx.storage.put('last', [...await this.last(), {i:job.i, at:job.at, sent, took:Date.now() - sent, status:r.status, note}].slice(-5));
   }
 }
 const okSub = (s, env) => { try { const u = new URL(s.endpoint); return s.endpoint.length < 1000 && un(s.keys.p256dh).length === 65 && un(s.keys.auth).length === 16 && (u.protocol === 'https:' && u.hostname.endsWith('.push.apple.com') || !!env.TEST_PUSH && u.origin === env.TEST_PUSH); } catch(e) { return false; } };
@@ -73,7 +75,10 @@ export default {
     try { b = JSON.parse(text.slice(0, 4000)); } catch(e) { return out({error:'bad'}, 400); }
     if (!b || !okSub(b.sub, env)) return out({error:'bad'}, 400);
     const t = obj('sub:' + b64u(await crypto.subtle.digest('SHA-256', enc.encode(b.sub.endpoint))));
-    if (path === '/start') return Number.isFinite(b.sec) && b.sec >= 5 && b.sec <= 1800 ? out({at:await t.start({endpoint:b.sub.endpoint, keys:{p256dh:b.sub.keys.p256dh, auth:b.sub.keys.auth}}, b.sec), now:Date.now()}) : out({error:'sec'}, 400);
+    const n = b.n === undefined ? 1 : b.n, skew = b.skew === undefined ? 0 : b.skew;
+    if (![n, skew].every(Number.isFinite) || n < 1 || n > 5) return out({error:'bad'}, 400);
+    if (path === '/start') return Number.isFinite(b.sec) && b.sec >= 5 && b.sec <= 1800 ? out({at:await t.start({endpoint:b.sub.endpoint, keys:{p256dh:b.sub.keys.p256dh, auth:b.sub.keys.auth}}, b.sec, Math.floor(n), skew), now:Date.now()}) : out({error:'sec'}, 400);
+    if (path === '/time') return out({now:Date.now()});
     if (path === '/stop') { await t.stop(); return out({ok:true}); }
     if (path === '/last') return out({last:await t.last()});
     return out({error:'not found'}, 404);

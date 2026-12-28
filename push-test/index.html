@@ -20,17 +20,17 @@ h1{font-size:26px;margin:0 0 16px}
 #msg{font-weight:600}
 .sub{color:var(--sub);font-size:14px;overflow-wrap:anywhere}
 button{width:100%;min-height:50px;font:inherit;font-weight:600;border-radius:14px;margin-top:12px;border:0;background:var(--main);color:var(--on)}
-.row{display:flex;gap:10px}.row button{width:33.3%}
+#log{border-collapse:collapse;width:100%;margin-top:12px;font-size:14px;font-variant-numeric:tabular-nums}#log td,#log th{text-align:right;padding:6px 0;border-top:1px solid var(--line);font-weight:400}#log th{color:var(--sub);border:0}#log td:first-child,#log th:first-child{text-align:left}
 #stop{background:var(--card);color:inherit;border:1px solid var(--line)}
 button:disabled{opacity:.5}[hidden]{display:none!important}
 </style>
 </head>
 <body>
 <main>
-  <h1>通知測試 2</h1>
-  <div class="card"><div id="big" hidden></div><div id="msg" role="status">讀取中…</div><div class="sub" id="detail"></div></div>
+  <h1>通知測試 3</h1>
+  <div class="card"><div id="big" hidden></div><div id="msg" role="status">讀取中…</div><div class="sub" id="detail"></div><table id="log"></table></div>
   <button id="on" hidden>開啟通知</button>
-  <div class="row" id="go" hidden><button data-s="30">30 秒</button><button data-s="90">1:30</button><button data-s="180">3:00</button></div>
+  <button id="go" hidden>連測 5 次</button>
   <button id="stop" hidden>取消</button>
 </main>
 <script>
@@ -48,31 +48,40 @@ async function subscribe(){
   if (sub && sub.options.applicationServerKey && btoa(String.fromCharCode(...new Uint8Array(sub.options.applicationServerKey))) !== btoa(String.fromCharCode(...un(key)))) { await sub.unsubscribe(); sub = null; }
   sub = sub || await reg.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:un(key)});
 }
-async function result(){ // 最近一次通知慢了多久
-  const r = await (await caches.open('push-test')).match('log'); if (!r) return false;
-  const d = await r.json(); if (!d.at) return false;
-  const late = x => ((x - d.at) / 1000).toFixed(1); say('通知送到了', `慢 ${late(d.got)} 秒（發出 ${late(d.sent)} 秒）`); return true;
+const f = x => (x / 1000).toFixed(1);
+async function result(){ // 每次慢多久：伺服器晚發＋送到手機。手機沒記到的寫「看通知」
+  if (!sub) return 0;
+  const {last} = await post('/last', {sub:sub.toJSON()}), box = await caches.open('push-test'); let h = '';
+  for (const x of last) {
+    const m = await box.match('log' + x.i), d = m && await m.json(), g = d && d.at === x.at ? d.got - (d.skew || 0) : 0;
+    h += `<tr><td>第 ${x.i} 次</td><td>${x.status > 299 ? '失敗 ' + x.status : f(x.sent - x.at)}</td><td>${g ? f(g - x.sent) : '看通知'}</td><td>${g ? f(g - x.at) : ''}</td></tr>`;
+  }
+  $('log').innerHTML = h ? '<tr><th>慢幾秒</th><th>伺服器</th><th>送到手機</th><th>合計</th></tr>' + h : '';
+  return last.length;
 }
 $('on').onclick = async () => {
-  try { const p = await Notification.requestPermission(); if (p !== 'granted') return say('通知沒開', '設定 → 通知 → 通知測試'); say('設定中…'); await subscribe(); ready(); say('選一個時間，然後鎖屏'); }
+  try { const p = await Notification.requestPermission(); if (p !== 'granted') return say('通知沒開', '設定 → 通知 → 通知測試'); say('設定中…'); await subscribe(); ready(); say('按下去，然後鎖屏'); }
   catch(e) { say('設定失敗', e.message); }
 };
-$('go').onclick = async e => {
-  const s = +e.target.dataset.s; if (!s) return;
-  document.querySelectorAll('#go button').forEach(b => b.disabled = true);
-  try { await (await caches.open('push-test')).delete('log'); const t = Date.now(); await post('/start', {sub:sub.toJSON(), sec:s}); end = t + s * 1000; ready(); say('現在可以鎖屏'); }
-  catch(x) { say('沒有排成功', x.message); }
-  document.querySelectorAll('#go button').forEach(b => b.disabled = false);
+const GAP = 20, N = 5;
+$('go').onclick = async () => {
+  $('go').disabled = true;
+  try {
+    for (const k of await (await caches.open('push-test')).keys()) if (k.url.includes('/log')) await (await caches.open('push-test')).delete(k);
+    let skew = 0, best = 1e9; // 對時：挑來回最快的一次
+    for (let i = 0; i < 4; i++) { const a = Date.now(), {now} = await post('/time', {sub:sub.toJSON()}), b = Date.now(); if (b - a < best) { best = b - a; skew = Math.round((a + b) / 2 - now); } }
+    await post('/start', {sub:sub.toJSON(), sec:GAP, n:N, skew}); end = Date.now() + GAP * N * 1000; $('log').innerHTML = ''; ready(); say('現在鎖屏', `每 ${GAP} 秒一次，共 ${N} 次`);
+  } catch(x) { say('沒有排成功', x.message); }
+  $('go').disabled = false;
 };
 $('stop').onclick = async () => { try { await post('/stop', {sub:sub.toJSON()}); end = 0; ready(); say('已取消'); } catch(e) { say('沒有取消成功', e.message); } };
 setInterval(async () => {
   if (!end) return;
   const n = Math.max(0, Math.ceil((end - Date.now()) / 1000)); $('big').textContent = Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0');
-  if (n) return;
-  if (await result()) { end = 0; return ready(); }
-  if (Date.now() - end > 5000) { end = 0; ready(); say('看通知上寫的秒數'); try { const {last} = await post('/last', {sub:sub.toJSON()}); $('detail').textContent = last ? `伺服器慢 ${((last.sent - last.at) / 1000).toFixed(1)} 秒發出，回應 ${last.status} ${last.note}` : '伺服器還沒發出'; } catch(e) {} }
+  if (Date.now() - end < 4000) return;
+  end = 0; ready(); try { say(await result() ? '測完了，請截圖' : '伺服器還沒發出'); } catch(e) { say('讀不到結果', e.message); }
 }, 500);
-document.addEventListener('visibilitychange', () => { if (!document.hidden && sub && !end) result(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !end) result().catch(() => {}); });
 (async () => {
   const box = await caches.open('push-test'), h = decodeURIComponent(location.hash.slice(1)), old = await box.match('server');
   if (/^[a-z0-9.-]+\.workers\.dev$/.test(h)) { S = 'https://' + h; await box.put('server', new Response(S)); } else if (old) S = await old.text();
@@ -81,7 +90,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && su
   if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) return say('這樣打開不支援通知', navigator.userAgent);
   reg = await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready;
   if (Notification.permission === 'denied') return say('通知沒開', '設定 → 通知 → 通知測試');
-  if (Notification.permission === 'granted') { await subscribe(); ready(); if (!await result()) say('選一個時間，然後鎖屏'); return; }
+  if (Notification.permission === 'granted') { await subscribe(); ready(); say(await result() ? '上次結果' : '按下去，然後鎖屏'); return; }
   $('on').hidden = false; say('先開啟通知');
 })().catch(e => say('設定失敗', e.message));
 </script>
