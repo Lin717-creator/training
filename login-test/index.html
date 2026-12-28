@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="登入測試">
+<meta name="robots" content="noindex">
+<link rel="apple-touch-icon" href="icon.png">
+<title>登入測試</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f6f4;--card:#fff;--tx:#1c1c1a;--sub:#6b6b66;--line:#e4e4df;--main:#1c1c1a;--on:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#141413;--card:#1f1f1d;--tx:#f0f0ec;--sub:#a3a39c;--line:#34342f;--main:#f0f0ec;--on:#1c1c1a}}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.5 -apple-system,"PingFang TC","Microsoft JhengHei",sans-serif}
+main{max-width:360px;margin:auto;padding:18vh 24px 24px}
+h1{font-size:26px;margin:0}
+.sub{color:var(--sub);font-size:14px;overflow-wrap:anywhere}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:20px;margin:20px 0;min-height:52px}
+#msg{font-weight:600}
+button{display:block;width:100%;min-height:50px;font:inherit;font-weight:600;border-radius:14px;margin-top:12px;border:0;background:var(--main);color:var(--on)}
+[hidden]{display:none!important}
+#out{background:var(--card);color:inherit;border:1px solid var(--line)}
+</style>
+</head>
+<body>
+<main>
+  <h1>登入測試</h1>
+  <div class="sub" id="mode"></div>
+  <div class="card"><div id="msg" role="status">讀取中…</div><div class="sub" id="detail"></div></div>
+  <div id="in" hidden><button id="a" hidden>Google 登入 1</button><button id="b">Google 登入</button></div>
+  <button id="out" hidden>登出</button>
+</main>
+<script src="config.js"></script>
+<script src="login.js"></script>
+</body>
+</html>
