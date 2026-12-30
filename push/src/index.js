@@ -43,7 +43,8 @@ export class Timer extends DurableObject {
     const s = await crypto.subtle.sign({name:'ECDSA', hash:'SHA-256'}, await crypto.subtle.importKey('jwk', k.jwk, EC, false, ['sign']), enc.encode(t));
     return `vapid t=${t}.${b64u(s)}, k=${k.pub}`;
   }
-  async start(sub, sec, n, skew){ const at = Date.now() + sec * 1000; await this.ctx.storage.delete('last'); await this.ctx.storage.put('job', {sub, at, sec, n, i:1, skew}); await this.ctx.storage.setAlarm(at); return at; }
+  // 連發：總共 n 則，每則隔 gap 秒
+  async start(sub, sec, n, skew, gap){ const at = Date.now() + sec * 1000; await this.ctx.storage.delete('last'); await this.ctx.storage.put('job', {sub, at, sec, n, i:1, skew, gap}); await this.ctx.storage.setAlarm(at); return at; }
   async stop(){ await this.ctx.storage.deleteAlarm(); await this.ctx.storage.delete('job'); }
   async last(){ const l = await this.ctx.storage.get('last'); return Array.isArray(l) ? l : []; }
   async alarm(){
@@ -56,7 +57,7 @@ export class Timer extends DurableObject {
     if (r.status >= 500 || r.status === 429) throw new Error('push ' + r.status); // 會自動重試
     const now = await this.ctx.storage.get('job'), more = r.ok && job.i < job.n;
     if (!now || now.at !== job.at) return; // 發送途中取消，或又按了新的倒數
-    if (more) { const at = job.at + job.sec * 1000; await this.ctx.storage.put('job', {...job, at, i:job.i + 1}); await this.ctx.storage.setAlarm(at); } // 連測用
+    if (more) { const at = job.at + (job.gap || job.sec) * 1000; await this.ctx.storage.put('job', {...job, at, i:job.i + 1}); await this.ctx.storage.setAlarm(at); }
     else await this.ctx.storage.delete('job');
     await this.ctx.storage.put('last', [...await this.last(), {i:job.i, at:job.at, sent, took:Date.now() - sent, status:r.status, note}].slice(-5));
   }
@@ -75,9 +76,9 @@ export default {
     try { b = JSON.parse(text.slice(0, 4000)); } catch(e) { return out({error:'bad'}, 400); }
     if (!b || !okSub(b.sub, env)) return out({error:'bad'}, 400);
     const t = obj('sub:' + b64u(await crypto.subtle.digest('SHA-256', enc.encode(b.sub.endpoint))));
-    const n = b.n === undefined ? 1 : b.n, skew = b.skew === undefined ? 0 : b.skew;
-    if (![n, skew].every(Number.isFinite) || n < 1 || n > 5) return out({error:'bad'}, 400);
-    if (path === '/start') return Number.isFinite(b.sec) && b.sec >= 1 && b.sec <= 1800 ? out({at:await t.start({endpoint:b.sub.endpoint, keys:{p256dh:b.sub.keys.p256dh, auth:b.sub.keys.auth}}, b.sec, Math.floor(n), skew), now:Date.now()}) : out({error:'sec'}, 400);
+    const n = b.n === undefined ? 1 : b.n, skew = b.skew === undefined ? 0 : b.skew, gap = b.gap === undefined ? 0 : b.gap;
+    if (![n, skew, gap].every(Number.isFinite) || n < 1 || n > 20 || gap && (gap < 2 || gap > 60)) return out({error:'bad'}, 400);
+    if (path === '/start') return Number.isFinite(b.sec) && b.sec >= 1 && b.sec <= 1800 ? out({at:await t.start({endpoint:b.sub.endpoint, keys:{p256dh:b.sub.keys.p256dh, auth:b.sub.keys.auth}}, b.sec, Math.floor(n), skew, gap), now:Date.now()}) : out({error:'sec'}, 400);
     if (path === '/time') return out({now:Date.now()});
     if (path === '/stop') { await t.stop(); return out({ok:true}); }
     if (path === '/last') return out({last:await t.last()});
